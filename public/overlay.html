@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Racing IQ Overlay</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,300;0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --bg:      rgba(6, 8, 16, 0.93);
+      --border:  rgba(0, 229, 255, 0.25);
+      --accent:  #00e5ff;
+      --warm:    #ff6b35;
+      --gold:    #ffd700;
+      --silver:  #c8c8c8;
+      --bronze:  #cd7f32;
+      --green:   #00ff88;
+      --text:    #ffffff;
+      --dim:     #6a7a8a;
+    }
+
+    body {
+      background: transparent;
+      font-family: 'Chakra Petch', 'Courier New', monospace;
+      width: 360px;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ─── Panel shell ─────────────────────────────────────────────────── */
+
+    .panel {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      overflow: hidden;
+    }
+
+    .panel.hidden { display: none; }
+
+    /* ─── Panel header ────────────────────────────────────────────────── */
+
+    .ph {
+      padding: 9px 13px;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(135deg, rgba(0,229,255,0.08) 0%, transparent 55%);
+    }
+
+    .ph-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 2.5px;
+      text-transform: uppercase;
+    }
+
+    .ph-sub {
+      font-size: 10px;
+      color: var(--dim);
+      letter-spacing: 1px;
+      margin-top: 2px;
+    }
+
+    /* ─── Leaderboard ─────────────────────────────────────────────────── */
+
+    .lb-row {
+      display: flex;
+      align-items: center;
+      padding: 6px 13px;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+    }
+
+    .lb-pos {
+      width: 24px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--dim);
+      flex-shrink: 0;
+    }
+
+    .lb-pos.gold   { color: var(--gold); }
+    .lb-pos.silver { color: var(--silver); }
+    .lb-pos.bronze { color: var(--bronze); }
+
+    .lb-name {
+      flex: 1;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .lb-pts {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      min-width: 48px;
+      text-align: right;
+    }
+
+    .lb-wins {
+      font-size: 9px;
+      color: var(--dim);
+      min-width: 24px;
+      text-align: right;
+      margin-left: 6px;
+    }
+
+    .lb-empty {
+      padding: 16px 13px;
+      font-size: 11px;
+      color: var(--dim);
+      text-align: center;
+      letter-spacing: 1px;
+    }
+
+    /* ─── Predictions open ────────────────────────────────────────────── */
+
+    .open-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--green);
+      letter-spacing: 2px;
+      animation: blink 1.6s ease-in-out infinite;
+    }
+
+    .open-cmd {
+      font-size: 10px;
+      color: var(--accent);
+      letter-spacing: 1.5px;
+      margin-top: 2px;
+    }
+
+    .pred-row {
+      display: flex;
+      align-items: center;
+      padding: 5px 13px;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      animation: slideIn 0.28s ease both;
+    }
+
+    .pred-name {
+      flex: 1;
+      font-size: 11px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pred-time {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--green);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .pred-footer {
+      padding: 6px 13px;
+      font-size: 10px;
+      color: var(--dim);
+      letter-spacing: 1px;
+      text-align: center;
+      border-top: 1px solid var(--border);
+    }
+
+    /* ─── Results ─────────────────────────────────────────────────────── */
+
+    .actual-block {
+      padding: 12px 13px 10px;
+      text-align: center;
+      background: linear-gradient(135deg, rgba(255,107,53,0.1) 0%, transparent 55%);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .actual-label {
+      font-size: 9px;
+      letter-spacing: 3px;
+      color: var(--warm);
+      margin-bottom: 3px;
+    }
+
+    .actual-time {
+      font-size: 30px;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: 3px;
+      font-variant-numeric: tabular-nums;
+      animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    }
+
+    .result-row {
+      display: flex;
+      align-items: center;
+      padding: 6px 13px;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      animation: slideIn 0.35s ease both;
+    }
+
+    .result-pos {
+      width: 26px;
+      font-size: 14px;
+      flex-shrink: 0;
+    }
+
+    .result-name {
+      flex: 1;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .result-delta {
+      font-size: 10px;
+      color: var(--dim);
+      font-variant-numeric: tabular-nums;
+      min-width: 54px;
+      text-align: right;
+      margin-right: 6px;
+    }
+
+    .result-pts {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+      min-width: 42px;
+      text-align: right;
+    }
+
+    /* ─── Animations ──────────────────────────────────────────────────── */
+
+    @keyframes slideIn {
+      from { transform: translateX(28px); opacity: 0; }
+      to   { transform: translateX(0);    opacity: 1; }
+    }
+
+    @keyframes popIn {
+      from { transform: scale(0.7); opacity: 0; }
+      to   { transform: scale(1);   opacity: 1; }
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.55; }
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── Leaderboard Panel (idle) ──────────────────────────────────────────── -->
+<div id="panel-lb" class="panel">
+  <div class="ph">
+    <div class="ph-title">⚡ Racing IQ</div>
+    <div class="ph-sub">Leaderboard</div>
+  </div>
+  <div id="lb-list"></div>
+</div>
+
+<!-- ── Predictions Open Panel ────────────────────────────────────────────── -->
+<div id="panel-open" class="panel hidden">
+  <div class="ph">
+    <div class="open-title">🏁 PREDICTIONS OPEN</div>
+    <div id="open-desc" class="ph-sub"></div>
+    <div class="open-cmd">!lap M:SS.mmm</div>
+  </div>
+  <div id="pred-list"></div>
+  <div id="pred-footer" class="pred-footer">0 predictions</div>
+</div>
+
+<!-- ── Results Panel ──────────────────────────────────────────────────────── -->
+<div id="panel-results" class="panel hidden">
+  <div class="ph">
+    <div class="ph-title">🏎 Round Result</div>
+  </div>
+  <div class="actual-block">
+    <div class="actual-label">ACTUAL LAP TIME</div>
+    <div id="actual-time" class="actual-time">—:——.———</div>
+  </div>
+  <div id="result-list"></div>
+</div>
+
+<script>
+  // ── WebSocket ──────────────────────────────────────────────────────────────
+  let ws, reconnectTimer;
+  let leaderboard = [];
+  let predCount   = 0;
+
+  function connect() {
+    ws = new WebSocket(`ws://${location.host}`);
+    ws.onmessage = e => handle(JSON.parse(e.data));
+    ws.onclose   = () => { clearTimeout(reconnectTimer); reconnectTimer = setTimeout(connect, 3000); };
+    ws.onerror   = () => ws.close();
+  }
+
+  function handle(msg) {
+    switch (msg.type) {
+
+      case 'init':
+        leaderboard = msg.leaderboard || [];
+        predCount   = msg.count || 0;
+        if (msg.state === 'open' || msg.state === 'closed') {
+          setOpenDesc(msg.description);
+          setFooter(predCount, msg.state === 'closed');
+          showPanel('open');
+        } else {
+          renderLeaderboard(leaderboard);
+          showPanel('lb');
+        }
+        break;
+
+      case 'round_open':
+        predCount = 0;
+        setOpenDesc(msg.description);
+        document.getElementById('pred-list').innerHTML = '';
+        setFooter(0, false);
+        showPanel('open');
+        break;
+
+      case 'round_closed':
+        predCount = msg.count;
+        setFooter(predCount, true);
+        break;
+
+      case 'prediction':
+        predCount = msg.count;
+        pushPredRow(msg.display, msg.raw);
+        setFooter(predCount, false);
+        break;
+
+      case 'results':
+        showResults(msg);
+        break;
+
+      case 'show_leaderboard':
+      case 'round_idle':
+        leaderboard = msg.leaderboard || leaderboard;
+        renderLeaderboard(leaderboard);
+        showPanel('lb');
+        break;
+    }
+  }
+
+  // ── Panel switching ────────────────────────────────────────────────────────
+  function showPanel(name) {
+    ['lb', 'open', 'results'].forEach(n =>
+      document.getElementById(`panel-${n}`).classList.toggle('hidden', n !== name)
+    );
+  }
+
+  // ── Leaderboard ────────────────────────────────────────────────────────────
+  const MEDALS = ['gold', 'silver', 'bronze'];
+
+  function renderLeaderboard(data) {
+    const list = document.getElementById('lb-list');
+    if (!data.length) {
+      list.innerHTML = '<div class="lb-empty">No scores yet — use !lap to compete!</div>';
+      return;
+    }
+    list.innerHTML = data.map((p, i) => `
+      <div class="lb-row">
+        <div class="lb-pos ${MEDALS[i] || ''}">${i + 1}</div>
+        <div class="lb-name">${esc(p.display)}</div>
+        <div class="lb-pts">${p.totalPoints.toLocaleString()}</div>
+        <div class="lb-wins">${p.wins}W</div>
+      </div>`).join('');
+  }
+
+  // ── Predictions ────────────────────────────────────────────────────────────
+  function pushPredRow(display, raw) {
+    const list = document.getElementById('pred-list');
+    const rows = list.querySelectorAll('.pred-row');
+    if (rows.length >= 6) rows[0].remove();
+    const div = document.createElement('div');
+    div.className = 'pred-row';
+    div.innerHTML = `<div class="pred-name">${esc(display)}</div><div class="pred-time">${esc(raw)}</div>`;
+    list.appendChild(div);
+  }
+
+  function setOpenDesc(desc) {
+    document.getElementById('open-desc').textContent = desc || '';
+  }
+
+  function setFooter(n, closed) {
+    const el = document.getElementById('pred-footer');
+    el.textContent = closed
+      ? `${n} prediction${n !== 1 ? 's' : ''} — closed`
+      : `${n} prediction${n !== 1 ? 's' : ''}`;
+  }
+
+  // ── Results reveal ─────────────────────────────────────────────────────────
+  const MEDAL_ICONS = ['🥇', '🥈', '🥉'];
+
+  function showResults(msg) {
+    const timeEl = document.getElementById('actual-time');
+    timeEl.textContent = msg.actualFmt;
+    timeEl.style.animation = 'none';
+    void timeEl.offsetWidth; // reflow to restart animation
+    timeEl.style.animation  = 'popIn 0.5s cubic-bezier(0.34,1.56,0.64,1) both';
+
+    document.getElementById('result-list').innerHTML = msg.results.map((r, i) => {
+      const sign  = r.delta >= 0 ? '+' : '';
+      const delta = `${sign}${r.delta.toFixed(3)}s`;
+      const icon  = MEDAL_ICONS[i] || `#${r.pos}`;
+      const delay = `${(0.18 + i * 0.11).toFixed(2)}s`;
+      return `
+        <div class="result-row" style="animation-delay:${delay}">
+          <div class="result-pos">${icon}</div>
+          <div class="result-name">${esc(r.display)}</div>
+          <div class="result-delta">${delta}</div>
+          <div class="result-pts">+${r.points}</div>
+        </div>`;
+    }).join('');
+
+    showPanel('results');
+  }
+
+  // ── Utility ────────────────────────────────────────────────────────────────
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>FastestLap — Admin Panel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --bg:      #080b14;
+      --surface: #0d1120;
+      --border:  #1b2540;
+      --accent:  #00e5ff;
+      --green:   #00ff88;
+      --warm:    #ff6b35;
+      --red:     #ff3355;
+      --gold:    #ffd700;
+      --silver:  #c8c8c8;
+      --bronze:  #cd7f32;
+      --text:    #dde8f0;
+      --dim:     #6a7a8a;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Chakra Petch', monospace;
+      padding: 24px;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ─── Header ────────────────────────────────────────────────────── */
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 26px;
+    }
+
+    header h1 {
+      font-size: 20px;
+      color: var(--accent);
+      letter-spacing: 3px;
+    }
+
+    .badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 10px;
+      letter-spacing: 2px;
+      border: 1px solid currentColor;
+    }
+
+    .badge-idle     { color: var(--dim);   border-color: var(--border); }
+    .badge-open     { color: var(--green); background: rgba(0,255,136,0.1); }
+    .badge-closed   { color: var(--warm);  background: rgba(255,107,53,0.1); }
+    .badge-revealing{ color: var(--gold);  background: rgba(255,215,0,0.1); }
+
+    /* ─── Layout grid ───────────────────────────────────────────────── */
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      margin-bottom: 18px;
+    }
+
+    /* ─── Card ──────────────────────────────────────────────────────── */
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 2px solid var(--accent);
+      padding: 16px;
+    }
+
+    .card-title {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+
+    /* ─── Form elements ─────────────────────────────────────────────── */
+
+    .field { margin-bottom: 10px; }
+
+    label {
+      display: block;
+      font-size: 10px;
+      color: var(--dim);
+      letter-spacing: 1px;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      background: rgba(0,0,0,0.4);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 10px;
+      font-family: 'Chakra Petch', monospace;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    input[type="text"]:focus { border-color: rgba(0,229,255,0.5); }
+
+    /* ─── Buttons ───────────────────────────────────────────────────── */
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+
+    button {
+      padding: 9px 14px;
+      font-family: 'Chakra Petch', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      border: none;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+
+    button:hover:not(:disabled) { opacity: 0.82; }
+    button:active:not(:disabled) { transform: scale(0.97); }
+    button:disabled { opacity: 0.28; cursor: not-allowed; }
+
+    .btn-green   { background: var(--green);  color: #050c08; }
+    .btn-warm    { background: var(--warm);   color: #fff; }
+    .btn-accent  { background: var(--accent); color: #050c14; }
+    .btn-neutral { background: #1a2438;       color: var(--dim); border: 1px solid var(--border); }
+    .btn-red     { background: var(--red);    color: #fff; }
+
+    /* ─── Divider ───────────────────────────────────────────────────── */
+
+    .divider {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 14px 0;
+    }
+
+    /* ─── Activity log ──────────────────────────────────────────────── */
+
+    .log {
+      background: rgba(0,0,0,0.35);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      height: 130px;
+      overflow-y: auto;
+      font-size: 11px;
+      font-family: 'Courier New', monospace;
+      color: var(--dim);
+    }
+
+    .log-row { margin-bottom: 2px; line-height: 1.5; }
+    .log-row .ts { color: #2a3a52; margin-right: 6px; }
+    .log-success { color: var(--green); }
+    .log-error   { color: var(--red); }
+    .log-info    { color: var(--accent); }
+
+    /* ─── Leaderboard table ─────────────────────────────────────────── */
+
+    .tb-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .tb-actions { display: flex; gap: 8px; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    th {
+      text-align: left;
+      padding: 7px 10px;
+      font-size: 9px;
+      color: var(--dim);
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      border-bottom: 1px solid var(--border);
+    }
+
+    td {
+      padding: 7px 10px;
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+      color: var(--text);
+    }
+
+    tr:hover td { background: rgba(255,255,255,0.02); }
+
+    .rank-1 td:first-child { color: var(--gold); }
+    .rank-2 td:first-child { color: var(--silver); }
+    .rank-3 td:first-child { color: var(--bronze); }
+
+    .pts  { color: var(--accent); font-weight: 700; }
+    .wins { color: var(--warm); }
+
+    .empty-row td {
+      text-align: center;
+      color: var(--dim);
+      padding: 22px;
+      letter-spacing: 1px;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🏎 FASTESTLAP</h1>
+  <span id="state-badge" class="badge badge-idle">IDLE</span>
+  <span id="desc-display" style="font-size:11px; color:var(--dim); letter-spacing:1px;"></span>
+</header>
+
+<div class="grid">
+
+  <!-- ── Round Control ──────────────────────────────────────────────── -->
+  <div class="card">
+    <div class="card-title">Round Control</div>
+
+    <div class="field">
+      <label>Description (shown on overlay)</label>
+      <input type="text" id="inp-desc" placeholder="e.g. Qualifying Lap 1" value="Lap Time Prediction">
+    </div>
+
+    <div class="btn-row">
+      <button class="btn-green"   id="btn-open">Open Predictions</button>
+      <button class="btn-warm"    id="btn-close"  disabled>Close</button>
+      <button class="btn-neutral" id="btn-cancel" disabled>Cancel Round</button>
+    </div>
+
+    <hr class="divider">
+
+    <div class="field">
+      <label>Actual Lap Time</label>
+      <input type="text" id="inp-result" placeholder="e.g. 1:43.200">
+    </div>
+
+    <div class="btn-row">
+      <button class="btn-accent" id="btn-result" disabled>Set Result &amp; Award Points</button>
+    </div>
+  </div>
+
+  <!-- ── Test / Debug ───────────────────────────────────────────────── -->
+  <div class="card">
+    <div class="card-title">Test — Inject Prediction</div>
+
+    <div class="field">
+      <label>Viewer Username</label>
+      <input type="text" id="inp-user" value="TestViewer">
+    </div>
+
+    <div class="field">
+      <label>Predicted Time</label>
+      <input type="text" id="inp-time" placeholder="1:42.500">
+    </div>
+
+    <div class="btn-row">
+      <button class="btn-neutral" id="btn-test" disabled>Inject Prediction</button>
+    </div>
+
+    <hr class="divider">
+
+    <div class="card-title" style="margin-bottom:8px;">Activity Log</div>
+    <div class="log" id="log"></div>
+  </div>
+
+</div>
+
+<!-- ── Leaderboard ─────────────────────────────────────────────────────── -->
+<div class="card">
+  <div class="tb-header">
+    <div class="card-title" style="margin-bottom:0;">Racing IQ Leaderboard</div>
+    <div class="tb-actions">
+      <button class="btn-neutral" id="btn-refresh" style="padding:5px 10px; font-size:10px;">↺ Refresh</button>
+      <button class="btn-red"     id="btn-reset"   style="padding:5px 10px; font-size:10px;">Reset All Scores</button>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:36px;">#</th>
+        <th>Player</th>
+        <th>Racing IQ</th>
+        <th>Wins</th>
+        <th>Guesses</th>
+        <th>Avg ±</th>
+      </tr>
+    </thead>
+    <tbody id="lb-body">
+      <tr class="empty-row"><td colspan="6">No scores yet — start a round!</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<script>
+  // ── WebSocket ────────────────────────────────────────────────────────────
+  let ws;
+  let currentState = 'idle';
+
+  function connect() {
+    ws = new WebSocket(`ws://${location.host}`);
+    ws.onmessage = e => handleMsg(JSON.parse(e.data));
+    ws.onclose   = () => setTimeout(connect, 3000);
+    ws.onerror   = () => ws.close();
+  }
+
+  function handleMsg(msg) {
+    switch (msg.type) {
+      case 'init':
+        setState(msg.state, msg.description);
+        if (msg.leaderboard?.length) renderLeaderboard(msg.leaderboard);
+        break;
+
+      case 'round_open':
+        setState('open', msg.description);
+        log(`Predictions opened: ${msg.description}`, 'success');
+        break;
+
+      case 'round_closed':
+        setState('closed');
+        log(`Predictions closed — ${msg.count} entries`, 'info');
+        break;
+
+      case 'prediction':
+        log(`${msg.display}: ${msg.raw}  (${msg.count} total)`);
+        break;
+
+      case 'results':
+        setState('idle', '');
+        log(`Result: ${msg.actualFmt} — ${msg.results.length} scored`, 'success');
+        if (msg.leaderboard) renderLeaderboard(msg.leaderboard);
+        break;
+
+      case 'round_idle':
+      case 'show_leaderboard':
+        setState('idle', '');
+        if (msg.leaderboard) renderLeaderboard(msg.leaderboard);
+        break;
+    }
+  }
+
+  // ── State UI ─────────────────────────────────────────────────────────────
+  function setState(s, desc) {
+    currentState = s;
+
+    const badge = document.getElementById('state-badge');
+    badge.textContent = s.toUpperCase();
+    badge.className   = `badge badge-${s}`;
+
+    if (desc !== undefined) {
+      document.getElementById('desc-display').textContent = desc || '';
+    }
+
+    document.getElementById('btn-open').disabled   = s !== 'idle';
+    document.getElementById('btn-close').disabled  = s !== 'open';
+    document.getElementById('btn-cancel').disabled = s === 'idle';
+    document.getElementById('btn-result').disabled = s !== 'open' && s !== 'closed';
+    document.getElementById('btn-test').disabled   = s !== 'open';
+  }
+
+  // ── API helpers ───────────────────────────────────────────────────────────
+  async function api(endpoint, data) {
+    const res = await fetch(`/api/${endpoint}`, data
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
+      : { method: 'GET' });
+    return res.json();
+  }
+
+  // ── Button handlers ───────────────────────────────────────────────────────
+  document.getElementById('btn-open').onclick = async () => {
+    const desc = document.getElementById('inp-desc').value.trim() || 'Lap Time Prediction';
+    const r = await api('open', { description: desc });
+    if (!r.ok) log('Could not open — a round may already be in progress', 'error');
+  };
+
+  document.getElementById('btn-close').onclick = () => api('close', {});
+
+  document.getElementById('btn-cancel').onclick = async () => {
+    if (!confirm('Cancel the current round? No points will be awarded.')) return;
+    await api('cancel', {});
+    log('Round cancelled — no points awarded', 'error');
+  };
+
+  document.getElementById('btn-result').onclick = async () => {
+    const time = document.getElementById('inp-result').value.trim();
+    if (!time) { log('Enter the actual lap time first', 'error'); return; }
+    const r = await api('result', { time });
+    if (r.error) { log(`Error: ${r.error}`, 'error'); return; }
+    document.getElementById('inp-result').value = '';
+  };
+
+  document.getElementById('btn-test').onclick = async () => {
+    const username = document.getElementById('inp-user').value.trim() || 'TestViewer';
+    const time     = document.getElementById('inp-time').value.trim();
+    if (!time) { log('Enter a predicted time to inject', 'error'); return; }
+    const r = await api('predict', { username, time });
+    if (!r.ok) log(`Failed: ${r.error || 'unknown error'}`, 'error');
+    else log(`Injected: ${username} → ${time}`, 'info');
+  };
+
+  document.getElementById('btn-refresh').onclick = async () => {
+    renderLeaderboard(await api('leaderboard'));
+  };
+
+  document.getElementById('btn-reset').onclick = async () => {
+    if (!confirm('Reset ALL Racing IQ scores? This cannot be undone.')) return;
+    await api('reset', {});
+    renderLeaderboard([]);
+    log('All scores have been reset', 'error');
+  };
+
+  // Allow Enter key on time inputs
+  ['inp-result', 'inp-time'].forEach(id => {
+    document.getElementById(id).addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        document.getElementById(id === 'inp-result' ? 'btn-result' : 'btn-test').click();
+      }
+    });
+  });
+
+  // ── Leaderboard table ─────────────────────────────────────────────────────
+  function renderLeaderboard(data) {
+    const tbody = document.getElementById('lb-body');
+    if (!data.length) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="6">No scores yet — start a round!</td></tr>';
+      return;
+    }
+    tbody.innerHTML = data.map((p, i) => {
+      const avg = p.guesses > 0 ? (p.sumDiff / p.guesses).toFixed(3) + 's' : '—';
+      return `
+        <tr class="${i < 3 ? `rank-${i + 1}` : ''}">
+          <td>${i + 1}</td>
+          <td>${esc(p.display)}</td>
+          <td class="pts">${p.totalPoints.toLocaleString()}</td>
+          <td class="wins">${p.wins}</td>
+          <td>${p.guesses}</td>
+          <td>${avg}</td>
+        </tr>`;
+    }).join('');
+  }
+
+  // ── Activity log ──────────────────────────────────────────────────────────
+  function log(msg, type = '') {
+    const el  = document.getElementById('log');
+    const now = new Date().toTimeString().slice(0, 8);
+    const div = document.createElement('div');
+    div.className = `log-row${type ? ' log-' + type : ''}`;
+    div.innerHTML = `<span class="ts">${now}</span>${esc(msg)}`;
+    el.appendChild(div);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  connect();
+</script>
+</body>
+</html>
