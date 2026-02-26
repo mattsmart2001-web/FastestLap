@@ -1,11 +1,6 @@
 {
   "port": 3000,
 
-  "youtube": {
-    "apiKey":  "YOUR_YOUTUBE_API_KEY",
-    "videoId": "YOUR_VIDEO_ID"
-  },
-
   "points": {
     "base":      100,
     "perSecond":  15,

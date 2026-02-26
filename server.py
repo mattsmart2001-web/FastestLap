@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """FastestLap — Lap Time Prediction server  (Python / Flask)
 
-Chat integration is OPTIONAL.
-  - Without config.json  →  use the Admin Panel to control everything manually.
-  - With a YouTube API key →  viewers can type !lap in YouTube Live chat and
-                               predictions are processed automatically.
-    (A free API key from console.cloud.google.com is all that's needed — no OAuth.)
+StreamerBot handles all chat (YouTube / Twitch) and calls the REST API below.
+The OBS overlay connects via WebSocket and updates in real-time.
+
+REST endpoints called by StreamerBot C# actions:
+  POST /api/predict   — viewer submits a lap time guess
+  POST /api/open      — mod opens a prediction round
+  POST /api/close     — mod closes predictions
+  POST /api/result    — mod sets actual time, awards points, returns winner
+  POST /api/cancel    — mod cancels round without scoring
+  GET  /api/leaderboard — full Racing IQ leaderboard (used by !myiq / !top5)
 """
 
 import json
@@ -30,9 +35,6 @@ if CONFIG_FILE.exists():
             config = json.load(f)
     except Exception as e:
         print(f'[ERROR] Invalid config.json: {e}')
-else:
-    print('[INFO] No config.json found — running in manual (admin-panel-only) mode.')
-    print('[INFO] Copy config.example.json → config.json to enable YouTube chat.\n')
 
 PORT = config.get('port', 3000)
 
@@ -79,23 +81,17 @@ def parse_time(s):
     s = str(s).strip()
     m = re.match(r'^(\d{1,2}):([0-5]\d)(?:\.(\d{1,3}))?$', s)
     if m:
-        mins = int(m.group(1))
-        secs = int(m.group(2))
-        ms   = int(m.group(3).ljust(3, '0')) if m.group(3) else 0
-        return mins * 60 + secs + ms / 1000
+        return int(m.group(1)) * 60 + int(m.group(2)) + (
+            int(m.group(3).ljust(3, '0')) if m.group(3) else 0) / 1000
     m = re.match(r'^(\d+)(?:\.(\d{1,3}))?$', s)
     if m:
-        secs = int(m.group(1))
-        ms   = int(m.group(2).ljust(3, '0')) if m.group(2) else 0
-        t    = secs + ms / 1000
+        t = int(m.group(1)) + (int(m.group(2).ljust(3, '0')) if m.group(2) else 0) / 1000
         if 20 <= t <= 600:
             return t
     return None
 
 def format_time(sec):
-    m  = int(sec // 60)
-    s  = int(sec % 60)
-    ms = round((sec % 1) * 1000)
+    m, s, ms = int(sec // 60), int(sec % 60), round((sec % 1) * 1000)
     return f'{m}:{s:02d}.{ms:03d}'
 
 def calc_points(diff):
@@ -240,7 +236,7 @@ def websocket_handler(ws):
         with ws_lock:
             ws_clients.discard(ws)
 
-# ─── REST API ──────────────────────────────────────────────────────────────────
+# ─── REST API (called by StreamerBot C# actions) ───────────────────────────────
 
 @app.route('/api/state')
 def api_state():
@@ -273,7 +269,18 @@ def api_result():
     results = resolve_round(sec)
     if results is None:
         return jsonify({'error': 'No active round to resolve'}), 400
-    return jsonify({'ok': True, 'count': len(results)})
+
+    # Return winner info so StreamerBot can announce it in chat
+    resp = {'ok': True, 'count': len(results), 'actualFmt': format_time(sec)}
+    if results:
+        w = results[0]
+        resp['winner'] = {
+            'display': w['display'],
+            'raw':     w['raw'],
+            'diff':    round(w['diff'], 3),
+            'points':  w['points'],
+        }
+    return jsonify(resp)
 
 @app.route('/api/cancel', methods=['POST'])
 def api_cancel():
@@ -297,133 +304,6 @@ def api_reset():
     save_scores()
     broadcast({'type': 'show_leaderboard', 'leaderboard': []})
     return jsonify({'ok': True})
-
-# ─── YouTube Live Chat (optional — requires free API key, no OAuth) ─────────────
-#
-#  To enable:
-#   1. Go to console.cloud.google.com
-#   2. Create a project → Enable "YouTube Data API v3"
-#   3. Credentials → Create API Key  (free, no OAuth needed)
-#   4. Add to config.json:
-#        "youtube": { "apiKey": "...", "videoId": "..." }
-#
-#  Viewers type  !lap 1:42.500  in YT chat → prediction registered on overlay.
-#  Channel owner / mods can use  !openguess / !closeguess / !lapresult / !cancelguess.
-#  (YouTube requires OAuth to POST to chat, so the bot cannot reply — the overlay
-#   provides all the visual feedback viewers need.)
-
-yt = config.get('youtube', {})
-
-if yt.get('apiKey') and yt.get('videoId'):
-    try:
-        import requests as _requests
-    except ImportError:
-        _requests = None
-        print('[YouTube] "requests" package not found — run: pip install requests')
-
-    if _requests:
-
-        def _handle_yt_msg(display, text, is_privileged):
-            key   = display.lower()
-            lower = text.lower()
-
-            if lower.startswith('!lap '):
-                raw = text[5:].strip()
-                if round_state['state'] == 'open':
-                    add_prediction(key, display, raw)
-                return
-
-            if not is_privileged:
-                return
-
-            if lower.startswith('!openguess'):
-                open_round(text[10:].strip() or 'Lap Time Prediction')
-
-            elif lower == '!closeguess':
-                close_round()
-
-            elif lower.startswith('!lapresult '):
-                sec = parse_time(text[11:].strip())
-                if sec:
-                    resolve_round(sec)
-
-            elif lower == '!cancelguess':
-                cancel_round()
-
-        def _yt_chat_thread():
-            api_key  = yt['apiKey']
-            video_id = yt['videoId']
-
-            # ── Step 1: resolve liveChatId ────────────────────────────────
-            live_chat_id = None
-            while not live_chat_id:
-                try:
-                    r = _requests.get(
-                        'https://www.googleapis.com/youtube/v3/videos',
-                        params={'id': video_id, 'part': 'liveStreamingDetails', 'key': api_key},
-                        timeout=10,
-                    )
-                    items = r.json().get('items', [])
-                    if items:
-                        live_chat_id = (items[0]
-                            .get('liveStreamingDetails', {})
-                            .get('activeLiveChatId'))
-                    if not live_chat_id:
-                        print('[YouTube] Waiting for live stream to start...')
-                        time.sleep(30)
-                except Exception as e:
-                    print(f'[YouTube] Error fetching video info: {e}')
-                    time.sleep(10)
-
-            print(f'[YouTube] Live chat connected  (video: {video_id})')
-
-            # ── Step 2: poll for messages ─────────────────────────────────
-            page_token = None
-            while True:
-                try:
-                    params = {
-                        'liveChatId': live_chat_id,
-                        'part':       'snippet,authorDetails',
-                        'key':        api_key,
-                    }
-                    if page_token:
-                        params['pageToken'] = page_token
-
-                    r    = _requests.get(
-                        'https://www.googleapis.com/youtube/v3/liveChat/messages',
-                        params=params, timeout=10,
-                    )
-                    data = r.json()
-
-                    if 'error' in data:
-                        print(f"[YouTube] API error: {data['error'].get('message')}")
-                        time.sleep(15)
-                        continue
-
-                    page_token = data.get('nextPageToken')
-                    poll_secs  = data.get('pollingIntervalMillis', 5000) / 1000
-
-                    for item in data.get('items', []):
-                        ad      = item.get('authorDetails', {})
-                        display = ad.get('displayName', 'Unknown')
-                        text    = item.get('snippet', {}).get('displayMessage', '')
-                        priv    = ad.get('isChatOwner', False) or ad.get('isChatModerator', False)
-                        _handle_yt_msg(display, text, priv)
-
-                    time.sleep(poll_secs)
-
-                except Exception as e:
-                    print(f'[YouTube] Polling error: {e}')
-                    time.sleep(10)
-
-        threading.Thread(target=_yt_chat_thread, daemon=True).start()
-        print(f'[YouTube] Chat reader started for video: {yt["videoId"]}')
-
-else:
-    if not (yt.get('apiKey') or yt.get('videoId')):
-        print('[INFO] YouTube chat not configured — use the Admin Panel to control rounds.')
-    else:
-        print('[WARN] YouTube config incomplete — need both apiKey and videoId.')
 
 # ─── Start ─────────────────────────────────────────────────────────────────────
 
