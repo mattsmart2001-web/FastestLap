@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""FastestLap — Lap Time Prediction server  (Python / Flask)"""
+"""FastestLap — Lap Time Prediction server  (Python / Flask)
+
+Chat integration is OPTIONAL.
+  - Without config.json  →  use the Admin Panel to control everything manually.
+  - With a YouTube API key →  viewers can type !lap in YouTube Live chat and
+                               predictions are processed automatically.
+    (A free API key from console.cloud.google.com is all that's needed — no OAuth.)
+"""
 
 import json
-import os
 import re
-import socket
 import threading
 import time
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request
 from flask_sock import Sock
 
 # ─── Config ───────────────────────────────────────────────────────────────────
@@ -26,12 +31,12 @@ if CONFIG_FILE.exists():
     except Exception as e:
         print(f'[ERROR] Invalid config.json: {e}')
 else:
-    print('[WARN] config.json not found — Twitch chat disabled.')
-    print('[WARN] Copy config.example.json → config.json to enable Twitch.\n')
+    print('[INFO] No config.json found — running in manual (admin-panel-only) mode.')
+    print('[INFO] Copy config.example.json → config.json to enable YouTube chat.\n')
 
 PORT = config.get('port', 3000)
 
-_pts = config.get('points', {})
+_pts          = config.get('points', {})
 PTS_BASE      = _pts.get('base',      100)
 PTS_PER_SEC   = _pts.get('perSecond',  15)
 PTS_MIN       = _pts.get('min',         5)
@@ -59,14 +64,11 @@ scores      = load_scores()
 scores_lock = threading.Lock()
 
 # ─── Round State ───────────────────────────────────────────────────────────────
-#  state:  'idle'    — no active round
-#          'open'    — accepting !lap predictions
-#          'closed'  — locked, waiting for actual time
 
 round_state = {
-    'state':       'idle',
+    'state':       'idle',   # idle | open | closed
     'description': '',
-    'predictions': {},  # key → {key, display, raw, sec}
+    'predictions': {},       # key → {key, display, raw, sec}
 }
 round_lock = threading.Lock()
 
@@ -75,16 +77,12 @@ round_lock = threading.Lock()
 def parse_time(s):
     """Parse M:SS.mmm or SS.mmm into float seconds. Returns None if invalid."""
     s = str(s).strip()
-
-    # M:SS  or  M:SS.mmm
     m = re.match(r'^(\d{1,2}):([0-5]\d)(?:\.(\d{1,3}))?$', s)
     if m:
         mins = int(m.group(1))
         secs = int(m.group(2))
         ms   = int(m.group(3).ljust(3, '0')) if m.group(3) else 0
         return mins * 60 + secs + ms / 1000
-
-    # Raw seconds  SS  or  SS.mmm  (clamped 20–600 s)
     m = re.match(r'^(\d+)(?:\.(\d{1,3}))?$', s)
     if m:
         secs = int(m.group(1))
@@ -92,11 +90,9 @@ def parse_time(s):
         t    = secs + ms / 1000
         if 20 <= t <= 600:
             return t
-
     return None
 
 def format_time(sec):
-    """Float seconds → M:SS.mmm string."""
     m  = int(sec // 60)
     s  = int(sec % 60)
     ms = round((sec % 1) * 1000)
@@ -156,7 +152,6 @@ def resolve_round(actual_sec):
         preds = list(round_state['predictions'].values())
         round_state['state'] = 'idle'
 
-    # Rank by proximity
     for p in preds:
         p['diff']  = abs(p['sec'] - actual_sec)
         p['delta'] = p['sec'] - actual_sec
@@ -182,17 +177,16 @@ def resolve_round(actual_sec):
     save_scores()
 
     broadcast({
-        'type':       'results',
-        'actual':     actual_sec,
-        'actualFmt':  format_time(actual_sec),
-        'results':    [{
+        'type':        'results',
+        'actual':      actual_sec,
+        'actualFmt':   format_time(actual_sec),
+        'results':     [{
             'pos': e['position'], 'display': e['display'], 'raw': e['raw'],
             'diff': e['diff'],    'delta':   e['delta'],   'points': e['points'],
         } for e in preds[:10]],
         'leaderboard': get_leaderboard(8),
     })
 
-    # Auto-return to leaderboard after 25 s
     def _auto_idle():
         time.sleep(25)
         broadcast({'type': 'show_leaderboard', 'leaderboard': get_leaderboard(8)})
@@ -238,8 +232,7 @@ def websocket_handler(ws):
             'leaderboard': get_leaderboard(8),
         }))
         while True:
-            msg = ws.receive()
-            if msg is None:
+            if ws.receive() is None:
                 break
     except Exception:
         pass
@@ -264,13 +257,12 @@ def api_leaderboard():
 @app.route('/api/open', methods=['POST'])
 def api_open():
     data = request.get_json(silent=True) or {}
-    ok = open_round(data.get('description', ''))
+    ok   = open_round(data.get('description', ''))
     return jsonify({'ok': ok, 'state': round_state['state']})
 
 @app.route('/api/close', methods=['POST'])
 def api_close():
-    ok = close_round()
-    return jsonify({'ok': ok, 'state': round_state['state']})
+    return jsonify({'ok': close_round(), 'state': round_state['state']})
 
 @app.route('/api/result', methods=['POST'])
 def api_result():
@@ -285,8 +277,7 @@ def api_result():
 
 @app.route('/api/cancel', methods=['POST'])
 def api_cancel():
-    ok = cancel_round()
-    return jsonify({'ok': ok, 'state': round_state['state']})
+    return jsonify({'ok': cancel_round(), 'state': round_state['state']})
 
 @app.route('/api/predict', methods=['POST'])
 def api_predict():
@@ -307,176 +298,132 @@ def api_reset():
     broadcast({'type': 'show_leaderboard', 'leaderboard': []})
     return jsonify({'ok': True})
 
-# ─── Twitch IRC (stdlib socket, no extra deps) ─────────────────────────────────
+# ─── YouTube Live Chat (optional — requires free API key, no OAuth) ─────────────
+#
+#  To enable:
+#   1. Go to console.cloud.google.com
+#   2. Create a project → Enable "YouTube Data API v3"
+#   3. Credentials → Create API Key  (free, no OAuth needed)
+#   4. Add to config.json:
+#        "youtube": { "apiKey": "...", "videoId": "..." }
+#
+#  Viewers type  !lap 1:42.500  in YT chat → prediction registered on overlay.
+#  Channel owner / mods can use  !openguess / !closeguess / !lapresult / !cancelguess.
+#  (YouTube requires OAuth to POST to chat, so the bot cannot reply — the overlay
+#   provides all the visual feedback viewers need.)
 
-tw = config.get('twitch', {})
+yt = config.get('youtube', {})
 
-if tw.get('channel') and tw.get('oauthToken'):
+if yt.get('apiKey') and yt.get('videoId'):
+    try:
+        import requests as _requests
+    except ImportError:
+        _requests = None
+        print('[YouTube] "requests" package not found — run: pip install requests')
 
-    def _parse_tags(raw):
-        tags = {}
-        s = raw.lstrip('@')
-        for part in s.split(';'):
-            if '=' in part:
-                k, v = part.split('=', 1)
-                tags[k] = v
-        return tags
+    if _requests:
 
-    def _parse_line(line):
-        """Return (tags_dict, prefix, command, params_str)."""
-        tags = {}
-        if line.startswith('@'):
-            end  = line.index(' ')
-            tags = _parse_tags(line[:end])
-            line = line[end + 1:]
+        def _handle_yt_msg(display, text, is_privileged):
+            key   = display.lower()
+            lower = text.lower()
 
-        prefix = ''
-        if line.startswith(':'):
-            end    = line.index(' ')
-            prefix = line[1:end]
-            line   = line[end + 1:]
+            if lower.startswith('!lap '):
+                raw = text[5:].strip()
+                if round_state['state'] == 'open':
+                    add_prediction(key, display, raw)
+                return
 
-        parts   = line.split(' ', 1)
-        command = parts[0]
-        params  = parts[1] if len(parts) > 1 else ''
-        return tags, prefix, command, params
+            if not is_privileged:
+                return
 
-    def _is_privileged(tags):
-        badges = tags.get('badges', '')
-        mods   = [m.lower() for m in config.get('mods', [])]
-        return (
-            'broadcaster' in badges or
-            tags.get('mod') == '1'   or
-            tags.get('display-name', '').lower() in mods
-        )
+            if lower.startswith('!openguess'):
+                open_round(text[10:].strip() or 'Lap Time Prediction')
 
-    def twitch_bot():
-        channel  = tw['channel'].lstrip('#')
-        oauth    = tw['oauthToken']
-        bot_nick = tw.get('botUsername', channel)
+            elif lower == '!closeguess':
+                close_round()
 
-        while True:
-            try:
-                irc = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                irc.connect(('irc.chat.twitch.tv', 6667))
-                irc.send(b'CAP REQ :twitch.tv/tags twitch.tv/commands\r\n')
-                irc.send(f'PASS {oauth}\r\n'.encode())
-                irc.send(f'NICK {bot_nick}\r\n'.encode())
-                irc.send(f'JOIN #{channel}\r\n'.encode())
-                print(f'[Twitch] Connected to #{channel}')
+            elif lower.startswith('!lapresult '):
+                sec = parse_time(text[11:].strip())
+                if sec:
+                    resolve_round(sec)
 
-                def say(msg):
-                    irc.send(f'PRIVMSG #{channel} :{msg}\r\n'.encode())
+            elif lower == '!cancelguess':
+                cancel_round()
 
-                buf = ''
-                while True:
-                    chunk = irc.recv(4096).decode('utf-8', errors='ignore')
-                    if not chunk:
-                        break
-                    buf += chunk
-                    lines, buf = buf.rsplit('\r\n', 1) if '\r\n' in buf else ('', buf)
-                    for line in lines.split('\r\n'):
-                        if not line:
-                            continue
-                        if line.startswith('PING'):
-                            irc.send(b'PONG :tmi.twitch.tv\r\n')
-                            continue
+        def _yt_chat_thread():
+            api_key  = yt['apiKey']
+            video_id = yt['videoId']
 
-                        tags, prefix, command, params = _parse_line(line)
-                        if command != 'PRIVMSG':
-                            continue
+            # ── Step 1: resolve liveChatId ────────────────────────────────
+            live_chat_id = None
+            while not live_chat_id:
+                try:
+                    r = _requests.get(
+                        'https://www.googleapis.com/youtube/v3/videos',
+                        params={'id': video_id, 'part': 'liveStreamingDetails', 'key': api_key},
+                        timeout=10,
+                    )
+                    items = r.json().get('items', [])
+                    if items:
+                        live_chat_id = (items[0]
+                            .get('liveStreamingDetails', {})
+                            .get('activeLiveChatId'))
+                    if not live_chat_id:
+                        print('[YouTube] Waiting for live stream to start...')
+                        time.sleep(30)
+                except Exception as e:
+                    print(f'[YouTube] Error fetching video info: {e}')
+                    time.sleep(10)
 
-                        display = tags.get('display-name') or prefix.split('!')[0]
-                        key     = display.lower()
-                        text    = params.split(':', 1)[1].strip() if ':' in params else ''
-                        lower   = text.lower()
+            print(f'[YouTube] Live chat connected  (video: {video_id})')
 
-                        # ── Viewer commands ──────────────────────────────────
+            # ── Step 2: poll for messages ─────────────────────────────────
+            page_token = None
+            while True:
+                try:
+                    params = {
+                        'liveChatId': live_chat_id,
+                        'part':       'snippet,authorDetails',
+                        'key':        api_key,
+                    }
+                    if page_token:
+                        params['pageToken'] = page_token
 
-                        if lower.startswith('!lap '):
-                            raw = text[5:].strip()
-                            if round_state['state'] != 'open':
-                                say(f"@{display} Predictions aren't open right now!")
-                                continue
-                            is_update = key in round_state['predictions']
-                            if add_prediction(key, display, raw):
-                                say(f"@{display} updated prediction → {raw} ⏱" if is_update
-                                    else f"@{display} predicted {raw} ⏱")
-                            else:
-                                say(f"@{display} Invalid format. Try: !lap 1:42.500")
-                            continue
+                    r    = _requests.get(
+                        'https://www.googleapis.com/youtube/v3/liveChat/messages',
+                        params=params, timeout=10,
+                    )
+                    data = r.json()
 
-                        if lower == '!myiq':
-                            s = scores.get(key)
-                            if not s:
-                                say(f"@{display} No predictions yet — use !lap M:SS.mmm to compete!")
-                            else:
-                                avg = s['sumDiff'] / s['guesses'] if s['guesses'] else 0
-                                say(f"@{display} Racing IQ: {s['totalPoints']} pts | "
-                                    f"{s['wins']} wins | {s['guesses']} guesses | avg ±{avg:.3f}s")
-                            continue
+                    if 'error' in data:
+                        print(f"[YouTube] API error: {data['error'].get('message')}")
+                        time.sleep(15)
+                        continue
 
-                        if lower == '!top5':
-                            top = get_leaderboard(5)
-                            if not top:
-                                say("No Racing IQ scores yet! Use !lap M:SS.mmm to start competing!")
-                            else:
-                                entries = ' | '.join(
-                                    f"{i+1}. {p['display']} ({p['totalPoints']})" for i, p in enumerate(top))
-                                say(f"🏎 Racing IQ: {entries}")
-                            continue
+                    page_token = data.get('nextPageToken')
+                    poll_secs  = data.get('pollingIntervalMillis', 5000) / 1000
 
-                        # ── Mod / Broadcaster commands ───────────────────────
+                    for item in data.get('items', []):
+                        ad      = item.get('authorDetails', {})
+                        display = ad.get('displayName', 'Unknown')
+                        text    = item.get('snippet', {}).get('displayMessage', '')
+                        priv    = ad.get('isChatOwner', False) or ad.get('isChatModerator', False)
+                        _handle_yt_msg(display, text, priv)
 
-                        if not _is_privileged(tags):
-                            continue
+                    time.sleep(poll_secs)
 
-                        if lower.startswith('!openguess'):
-                            desc = text[10:].strip() or 'Lap Time Prediction'
-                            if open_round(desc):
-                                say(f"🏁 Predictions OPEN! Type !lap M:SS.mmm to guess. ({desc})")
-                            else:
-                                say("A round is already open. Use !cancelguess first.")
-                            continue
+                except Exception as e:
+                    print(f'[YouTube] Polling error: {e}')
+                    time.sleep(10)
 
-                        if lower == '!closeguess':
-                            if close_round():
-                                n = len(round_state['predictions'])
-                                say(f"Predictions CLOSED — {n} entr{'ies' if n != 1 else 'y'} received!")
-                            continue
-
-                        if lower.startswith('!lapresult '):
-                            raw = text[11:].strip()
-                            sec = parse_time(raw)
-                            if sec is None:
-                                say("Invalid time. Try: !lapresult 1:43.200")
-                                continue
-                            results = resolve_round(sec)
-                            if results is None:
-                                say("No active round to resolve.")
-                                continue
-                            if not results:
-                                say(f"Actual: {format_time(sec)} — no predictions were made.")
-                                continue
-                            w = results[0]
-                            say(f"🏎 Actual: {format_time(sec)} | "
-                                f"🥇 {w['display']} was closest! "
-                                f"({w['raw']}, Δ{w['diff']:.3f}s, +{w['points']} pts)")
-                            continue
-
-                        if lower == '!cancelguess':
-                            if cancel_round():
-                                say("Round cancelled. No points awarded.")
-                            continue
-
-            except Exception as e:
-                print(f'[Twitch] Error: {e} — reconnecting in 10s')
-                time.sleep(10)
-
-    threading.Thread(target=twitch_bot, daemon=True).start()
+        threading.Thread(target=_yt_chat_thread, daemon=True).start()
+        print(f'[YouTube] Chat reader started for video: {yt["videoId"]}')
 
 else:
-    print('[INFO] Twitch not configured — running in admin-panel-only mode.')
+    if not (yt.get('apiKey') or yt.get('videoId')):
+        print('[INFO] YouTube chat not configured — use the Admin Panel to control rounds.')
+    else:
+        print('[WARN] YouTube config incomplete — need both apiKey and videoId.')
 
 # ─── Start ─────────────────────────────────────────────────────────────────────
 
