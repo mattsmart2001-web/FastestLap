@@ -1,44 +1,64 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  FastestLap — !closeguess command
-//  StreamerBot setup:
-//    Commands > Add Command
-//      Command : !closeguess
-//      Permission: Moderator (or Broadcaster)
-//    Action > Add Action > Execute C# Code  (paste this file)
-//
-//  Locks predictions — no more !lap entries accepted.
-//  Use before setting the actual result so viewers can't update last second.
-// ─────────────────────────────────────────────────────────────────────────────
-
 using System;
-using System.Net.Http;
-using System.Text;
-using System.Text.RegularExpressions;
+using System.IO;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
-const string API = "http://localhost:3000";
+// ===================================================================
+// STREAMERBOT C# ACTION — !closeguess
+// ===================================================================
+// Command  : !closeguess
+// Permission: Moderator
+//
+// Locks predictions — no more !lap entries accepted.
+// Use before setting the actual result so last-second changes aren't possible.
+//
+// 1. Create a new Action in StreamerBot
+// 2. Add sub-action: Execute C# Code → paste this file
+// 3. Link to Command: !closeguess (Moderator permission)
+//
+// ⚠️  UPDATE THE PATH BELOW to match your installation folder!
+// ===================================================================
 
-try
+public class CPHInline
 {
-    using (var http = new HttpClient())
-    {
-        var resp = http.PostAsync($"{API}/api/close",
-                        new StringContent("{}", Encoding.UTF8, "application/json")).Result;
-        var json = resp.Content.ReadAsStringAsync().Result;
+    private string StateFile = @"C:\Users\YourUsername\FastestLap\data\state.json";
 
-        if (json.Contains("\"ok\":true"))
+    public bool Execute()
+    {
+        try
         {
-            // Extract prediction count from response
-            var match = Regex.Match(json, "\"count\":(\\d+)");
-            string countMsg = match.Success ? $"{match.Groups[1].Value} predictions received!" : "";
-            CPH.SendMessage($"Predictions CLOSED — {countMsg} Setting result soon...");
+            JObject state = ReadState();
+            if (state["state"]?.ToString() != "open")
+            {
+                CPH.SendMessage("No open round to close.");
+                return false;
+            }
+
+            int count = ((JArray)(state["predictions"] ?? new JArray())).Count;
+            state["state"]       = "closed";
+            state["lastUpdated"] = DateTime.UtcNow.ToString("o");
+            WriteState(state);
+
+            CPH.SendMessage($"Predictions CLOSED — {count} prediction{(count != 1 ? "s" : "")} received! Setting result soon...");
+            return true;
         }
-        else
+        catch (Exception ex)
         {
-            CPH.SendMessage("No open round to close.");
+            CPH.LogError($"[FastestLap] !closeguess error: {ex.Message}");
+            return false;
         }
     }
-}
-catch (Exception ex)
-{
-    CPH.LogWarn($"[FastestLap] !closeguess error: {ex.Message}");
+
+    private JObject ReadState()
+    {
+        if (File.Exists(StateFile))
+            try { return JObject.Parse(File.ReadAllText(StateFile)); } catch { }
+        return new JObject { ["state"] = "idle", ["predictions"] = new JArray(), ["leaderboard"] = new JArray() };
+    }
+
+    private void WriteState(JObject state)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(StateFile));
+        File.WriteAllText(StateFile, state.ToString(Formatting.Indented));
+    }
 }

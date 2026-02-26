@@ -1,45 +1,78 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  FastestLap — !openguess command
-//  StreamerBot setup:
-//    Commands > Add Command
-//      Command : !openguess
-//      Permission: Moderator (or Broadcaster)
-//    Action > Add Action > Execute C# Code  (paste this file)
-//
-//  Usage:  !openguess              → opens with default label
-//          !openguess Lap 1 Q1     → opens with custom label shown on overlay
-// ─────────────────────────────────────────────────────────────────────────────
-
 using System;
-using System.Net.Http;
-using System.Text;
+using System.IO;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
-const string API = "http://localhost:3000";
+// ===================================================================
+// STREAMERBOT C# ACTION — !openguess
+// ===================================================================
+// Command  : !openguess
+// Permission: Moderator
+//
+// Usage:   !openguess              (generic label)
+//          !openguess Lap 1 Q1     (custom label on overlay)
+//
+// 1. Create a new Action in StreamerBot
+// 2. Add sub-action: Execute C# Code → paste this file
+// 3. Link to Command: !openguess (Moderator permission)
+//
+// ⚠️  UPDATE THE PATH BELOW to match your installation folder!
+// ===================================================================
 
-string user = args["userName"].ToString();
-string desc = args["rawInput"].ToString().Trim();
-
-if (string.IsNullOrEmpty(desc))
-    desc = "Lap Time Prediction";
-
-try
+public class CPHInline
 {
-    using (var http = new HttpClient())
-    {
-        string body = $"{{\"description\":\"{Esc(desc)}\"}}";
-        var content = new StringContent(body, Encoding.UTF8, "application/json");
-        var resp    = http.PostAsync($"{API}/api/open", content).Result;
-        var json    = resp.Content.ReadAsStringAsync().Result;
+    private string StateFile = @"C:\Users\YourUsername\FastestLap\data\state.json";
 
-        if (json.Contains("\"ok\":true"))
+    public bool Execute()
+    {
+        try
+        {
+            string user = args.ContainsKey("userName") ? args["userName"].ToString() : "";
+            string desc = args.ContainsKey("rawInput") ? args["rawInput"].ToString().Trim() : "";
+            if (string.IsNullOrEmpty(desc)) desc = "Lap Time Prediction";
+
+            // Read current state
+            JObject state = ReadState();
+            string currentState = state["state"]?.ToString() ?? "idle";
+
+            if (currentState != "idle")
+            {
+                CPH.SendMessage($"@{user} A round is already open. Use !cancelguess first.");
+                return false;
+            }
+
+            // Write open state
+            state["state"]       = "open";
+            state["description"] = desc;
+            state["predictions"] = new JArray();
+            state["results"]     = null;
+            state["leaderboard"] = state["leaderboard"] ?? new JArray();
+            state["lastUpdated"] = DateTime.UtcNow.ToString("o");
+            WriteState(state);
+
             CPH.SendMessage($"🏁 Predictions OPEN! Type !lap M:SS.mmm to guess the lap time. ({desc})");
-        else
-            CPH.SendMessage($"@{user} A round is already open. Use !cancelguess first.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"[FastestLap] !openguess error: {ex.Message}");
+            return false;
+        }
+    }
+
+    private JObject ReadState()
+    {
+        if (File.Exists(StateFile))
+        {
+            try { return JObject.Parse(File.ReadAllText(StateFile)); }
+            catch { }
+        }
+        return new JObject { ["state"] = "idle", ["predictions"] = new JArray(), ["leaderboard"] = new JArray() };
+    }
+
+    private void WriteState(JObject state)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(StateFile));
+        File.WriteAllText(StateFile, state.ToString(Formatting.Indented));
     }
 }
-catch (Exception ex)
-{
-    CPH.LogWarn($"[FastestLap] !openguess error: {ex.Message}");
-}
-
-string Esc(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");

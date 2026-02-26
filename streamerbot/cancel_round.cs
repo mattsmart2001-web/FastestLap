@@ -1,35 +1,83 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  FastestLap — !cancelguess command
-//  StreamerBot setup:
-//    Commands > Add Command
-//      Command : !cancelguess
-//      Permission: Moderator (or Broadcaster)
-//    Action > Add Action > Execute C# Code  (paste this file)
-//
-//  Cancels the current round without awarding any points.
-// ─────────────────────────────────────────────────────────────────────────────
-
 using System;
-using System.Net.Http;
-using System.Text;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
-const string API = "http://localhost:3000";
+// ===================================================================
+// STREAMERBOT C# ACTION — !cancelguess
+// ===================================================================
+// Command  : !cancelguess
+// Permission: Moderator
+//
+// Cancels the current round without awarding any points.
+//
+// 1. Create a new Action in StreamerBot
+// 2. Add sub-action: Execute C# Code → paste this file
+// 3. Link to Command: !cancelguess (Moderator permission)
+//
+// ⚠️  UPDATE BOTH PATHS BELOW to match your installation folder!
+// ===================================================================
 
-try
+public class CPHInline
 {
-    using (var http = new HttpClient())
+    private string StateFile       = @"C:\Users\YourUsername\FastestLap\data\state.json";
+    private string LeaderboardFile = @"C:\Users\YourUsername\FastestLap\data\leaderboard.json";
+
+    public bool Execute()
     {
-        var resp = http.PostAsync($"{API}/api/cancel",
-                        new StringContent("{}", Encoding.UTF8, "application/json")).Result;
-        var json = resp.Content.ReadAsStringAsync().Result;
+        try
+        {
+            JObject state = ReadState();
+            if (state["state"]?.ToString() == "idle")
+            {
+                CPH.SendMessage("No active round to cancel.");
+                return false;
+            }
 
-        if (json.Contains("\"ok\":true"))
+            // Reload fresh leaderboard for overlay
+            JObject lb = ReadLeaderboard();
+            var lbSorted = lb.Properties()
+                .Select(p => (JObject)p.Value)
+                .OrderByDescending(e => e["totalPoints"].ToObject<int>())
+                .Take(8)
+                .ToArray();
+
+            state["state"]       = "idle";
+            state["description"] = "";
+            state["predictions"] = new JArray();
+            state["results"]     = null;
+            state["leaderboard"] = new JArray(lbSorted);
+            state["lastUpdated"] = DateTime.UtcNow.ToString("o");
+            WriteState(state);
+
             CPH.SendMessage("Round cancelled. No points awarded.");
-        else
-            CPH.SendMessage("No active round to cancel.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"[FastestLap] !cancelguess error: {ex.Message}");
+            return false;
+        }
     }
-}
-catch (Exception ex)
-{
-    CPH.LogWarn($"[FastestLap] !cancelguess error: {ex.Message}");
+
+    private JObject ReadState()
+    {
+        if (File.Exists(StateFile))
+            try { return JObject.Parse(File.ReadAllText(StateFile)); } catch { }
+        return new JObject { ["state"] = "idle", ["predictions"] = new JArray(), ["leaderboard"] = new JArray() };
+    }
+
+    private void WriteState(JObject state)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(StateFile));
+        File.WriteAllText(StateFile, state.ToString(Formatting.Indented));
+    }
+
+    private JObject ReadLeaderboard()
+    {
+        if (File.Exists(LeaderboardFile))
+            try { return JObject.Parse(File.ReadAllText(LeaderboardFile)); } catch { }
+        return new JObject();
+    }
 }

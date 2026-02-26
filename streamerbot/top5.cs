@@ -1,44 +1,61 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  FastestLap — !top5 command
-//  StreamerBot setup:
-//    Commands > Add Command
-//      Command : !top5
-//      Permission: Everyone
-//    Action > Add Action > Execute C# Code  (paste this file)
-//
-//  Posts the current Racing IQ top 5 in chat.
-// ─────────────────────────────────────────────────────────────────────────────
-
 using System;
-using System.Collections.Generic;
+using System.IO;
 using System.Linq;
-using System.Net.Http;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-const string API = "http://localhost:3000";
+// ===================================================================
+// STREAMERBOT C# ACTION — !top5
+// ===================================================================
+// Command  : !top5
+// Permission: Everyone
+//
+// Posts the current Racing IQ top 5 in chat.
+//
+// 1. Create a new Action in StreamerBot
+// 2. Add sub-action: Execute C# Code → paste this file
+// 3. Link to Command: !top5 (Everyone permission)
+//
+// ⚠️  UPDATE THE PATH BELOW to match your installation folder!
+// ===================================================================
 
-try
+public class CPHInline
 {
-    using (var http = new HttpClient())
+    private string LeaderboardFile = @"C:\Users\YourUsername\FastestLap\data\leaderboard.json";
+
+    public bool Execute()
     {
-        var resp = http.GetAsync($"{API}/api/leaderboard").Result;
-        var json = resp.Content.ReadAsStringAsync().Result;
-        var lb   = JArray.Parse(json);
-
-        if (!lb.Any())
+        try
         {
-            CPH.SendMessage("No Racing IQ scores yet — use !lap M:SS.mmm to compete!");
-            return;
+            JObject lb = ReadLeaderboard();
+
+            if (!lb.HasValues)
+            {
+                CPH.SendMessage("No Racing IQ scores yet — use !lap M:SS.mmm to compete!");
+                return true;
+            }
+
+            var top5 = lb.Properties()
+                .Select(p => (JObject)p.Value)
+                .OrderByDescending(e => e["totalPoints"].ToObject<int>())
+                .Take(5)
+                .ToList();
+
+            var parts = top5.Select((e, i) => $"{i + 1}. {e["display"]} ({e["totalPoints"]} pts)");
+            CPH.SendMessage("🏎 Racing IQ: " + string.Join(" | ", parts));
+            return true;
         }
-
-        var entries = lb.Take(5).Select((p, i) =>
-            $"{i + 1}. {p["display"]} ({p["totalPoints"]} pts)"
-        );
-
-        CPH.SendMessage("🏎 Racing IQ: " + string.Join(" | ", entries));
+        catch (Exception ex)
+        {
+            CPH.LogError($"[FastestLap] !top5 error: {ex.Message}");
+            return false;
+        }
     }
-}
-catch (Exception ex)
-{
-    CPH.LogWarn($"[FastestLap] !top5 error: {ex.Message}");
+
+    private JObject ReadLeaderboard()
+    {
+        if (File.Exists(LeaderboardFile))
+            try { return JObject.Parse(File.ReadAllText(LeaderboardFile)); } catch { }
+        return new JObject();
+    }
 }

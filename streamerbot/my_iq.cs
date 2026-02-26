@@ -1,60 +1,63 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  FastestLap — !myiq command
-//  StreamerBot setup:
-//    Commands > Add Command
-//      Command : !myiq
-//      Permission: Everyone
-//    Action > Add Action > Execute C# Code  (paste this file)
-//
-//  Replies with the viewer's personal Racing IQ stats.
-// ─────────────────────────────────────────────────────────────────────────────
-
 using System;
-using System.Net.Http;
+using System.IO;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-const string API = "http://localhost:3000";
+// ===================================================================
+// STREAMERBOT C# ACTION — !myiq
+// ===================================================================
+// Command  : !myiq
+// Permission: Everyone
+//
+// Replies with the viewer's personal Racing IQ stats.
+//
+// 1. Create a new Action in StreamerBot
+// 2. Add sub-action: Execute C# Code → paste this file
+// 3. Link to Command: !myiq (Everyone permission)
+//
+// ⚠️  UPDATE THE PATH BELOW to match your installation folder!
+// ===================================================================
 
-string user = args["userName"].ToString();
-
-try
+public class CPHInline
 {
-    using (var http = new HttpClient())
+    private string LeaderboardFile = @"C:\Users\YourUsername\FastestLap\data\leaderboard.json";
+
+    public bool Execute()
     {
-        var resp = http.GetAsync($"{API}/api/leaderboard?n=200").Result;
-        var json = resp.Content.ReadAsStringAsync().Result;
-        var lb   = JArray.Parse(json);
-
-        string targetLower = user.ToLower();
-        JToken found       = null;
-
-        foreach (var entry in lb)
+        try
         {
-            if (entry["display"]?.ToString().ToLower() == targetLower)
+            string user = args.ContainsKey("userName") ? args["userName"].ToString() : "";
+            string key  = user.ToLower();
+
+            JObject lb = ReadLeaderboard();
+
+            if (!lb.ContainsKey(key))
             {
-                found = entry;
-                break;
+                CPH.SendMessage($"@{user} No predictions yet — use !lap M:SS.mmm to compete!");
+                return true;
             }
-        }
 
-        if (found == null)
+            var entry  = (JObject)lb[key];
+            int    pts     = entry["totalPoints"]?.ToObject<int>()    ?? 0;
+            int    wins    = entry["wins"]?.ToObject<int>()           ?? 0;
+            int    guesses = entry["guesses"]?.ToObject<int>()        ?? 0;
+            double sumDiff = entry["sumDiff"]?.ToObject<double>()     ?? 0;
+            double avg     = guesses > 0 ? sumDiff / guesses : 0;
+
+            CPH.SendMessage($"@{user} Racing IQ: {pts} pts | {wins} wins | {guesses} guesses | avg ±{avg:F3}s");
+            return true;
+        }
+        catch (Exception ex)
         {
-            CPH.SendMessage($"@{user} No predictions yet — use !lap M:SS.mmm to compete!");
-            return;
+            CPH.LogError($"[FastestLap] !myiq error: {ex.Message}");
+            return false;
         }
-
-        int    pts     = found["totalPoints"]?.ToObject<int>()    ?? 0;
-        int    wins    = found["wins"]?.ToObject<int>()           ?? 0;
-        int    guesses = found["guesses"]?.ToObject<int>()        ?? 0;
-        double sumDiff = found["sumDiff"]?.ToObject<double>()     ?? 0;
-        double avg     = guesses > 0 ? sumDiff / guesses : 0;
-
-        CPH.SendMessage(
-            $"@{user} Racing IQ: {pts} pts | " +
-            $"{wins} wins | {guesses} guesses | avg ±{avg:F3}s");
     }
-}
-catch (Exception ex)
-{
-    CPH.LogWarn($"[FastestLap] !myiq error: {ex.Message}");
+
+    private JObject ReadLeaderboard()
+    {
+        if (File.Exists(LeaderboardFile))
+            try { return JObject.Parse(File.ReadAllText(LeaderboardFile)); } catch { }
+        return new JObject();
+    }
 }

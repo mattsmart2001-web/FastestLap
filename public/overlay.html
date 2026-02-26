@@ -294,63 +294,84 @@
 </div>
 
 <script>
-  // ── WebSocket ──────────────────────────────────────────────────────────────
-  let ws, reconnectTimer;
-  let leaderboard = [];
-  let predCount   = 0;
+  // ── File polling (replaces WebSocket) ─────────────────────────────────────
+  // StreamerBot C# actions write data/state.json directly.
+  // We fetch it every 2.5 seconds and react to state changes.
 
-  function connect() {
-    ws = new WebSocket(`ws://${location.host}/ws`);
-    ws.onmessage = e => handle(JSON.parse(e.data));
-    ws.onclose   = () => { clearTimeout(reconnectTimer); reconnectTimer = setTimeout(connect, 3000); };
-    ws.onerror   = () => ws.close();
+  let prevState  = null;   // last fetched state string ('idle','open','closed','results')
+  let predCount  = 0;      // number of predictions seen so far this round
+  let autoLbTimer = null;  // timer to auto-show leaderboard after results
+
+  async function poll() {
+    try {
+      const resp = await fetch(`data/state.json?t=${Date.now()}`);
+      if (!resp.ok) return;
+      const data = await resp.json();
+      applyState(data);
+    } catch (e) {
+      // server not running yet — ignore
+    }
   }
 
-  function handle(msg) {
-    switch (msg.type) {
+  function applyState(data) {
+    const s    = data.state || 'idle';
+    const prev = prevState;
+    prevState  = s;
 
-      case 'init':
-        leaderboard = msg.leaderboard || [];
-        predCount   = msg.count || 0;
-        if (msg.state === 'open' || msg.state === 'closed') {
-          setOpenDesc(msg.description);
-          setFooter(predCount, msg.state === 'closed');
-          showPanel('open');
-        } else {
-          renderLeaderboard(leaderboard);
-          showPanel('lb');
-        }
-        break;
-
-      case 'round_open':
+    if (s === 'open') {
+      clearTimeout(autoLbTimer);
+      if (prev !== 'open') {
+        // Fresh open — reset prediction list
         predCount = 0;
-        setOpenDesc(msg.description);
         document.getElementById('pred-list').innerHTML = '';
+        setOpenDesc(data.description);
         setFooter(0, false);
         showPanel('open');
-        break;
-
-      case 'round_closed':
-        predCount = msg.count;
-        setFooter(predCount, true);
-        break;
-
-      case 'prediction':
-        predCount = msg.count;
-        pushPredRow(msg.display, msg.raw);
+      }
+      // Add any predictions that arrived since last poll
+      const preds = data.predictions || [];
+      if (preds.length > predCount) {
+        for (let i = predCount; i < preds.length; i++) {
+          pushPredRow(preds[i].display, preds[i].raw);
+        }
+        predCount = preds.length;
         setFooter(predCount, false);
-        break;
+      }
 
-      case 'results':
-        showResults(msg);
-        break;
+    } else if (s === 'closed') {
+      clearTimeout(autoLbTimer);
+      if (prev !== 'closed') {
+        // Came in at closed state (e.g. page refresh mid-round)
+        const preds = data.predictions || [];
+        predCount = preds.length;
+        setOpenDesc(data.description);
+        document.getElementById('pred-list').innerHTML = '';
+        preds.forEach(p => pushPredRow(p.display, p.raw));
+        setFooter(predCount, true);
+        showPanel('open');
+      }
 
-      case 'show_leaderboard':
-      case 'round_idle':
-        leaderboard = msg.leaderboard || leaderboard;
-        renderLeaderboard(leaderboard);
+    } else if (s === 'results') {
+      if (prev !== 'results') {
+        showResults(data.results);
+        // Auto-switch to leaderboard after 22 seconds
+        autoLbTimer = setTimeout(() => {
+          renderLeaderboard(data.leaderboard || []);
+          showPanel('lb');
+        }, 22000);
+      }
+
+    } else {
+      // idle
+      clearTimeout(autoLbTimer);
+      if (prev !== 'idle') {
+        renderLeaderboard(data.leaderboard || []);
         showPanel('lb');
-        break;
+      } else if (!prev) {
+        // First load
+        renderLeaderboard(data.leaderboard || []);
+        showPanel('lb');
+      }
     }
   }
 
@@ -404,17 +425,18 @@
   // ── Results reveal ─────────────────────────────────────────────────────────
   const MEDAL_ICONS = ['🥇', '🥈', '🥉'];
 
-  function showResults(msg) {
+  function showResults(res) {
+    if (!res) return;
     const timeEl = document.getElementById('actual-time');
-    timeEl.textContent = msg.actualFmt;
+    timeEl.textContent = res.actualFmt;
     timeEl.style.animation = 'none';
-    void timeEl.offsetWidth; // reflow to restart animation
-    timeEl.style.animation  = 'popIn 0.5s cubic-bezier(0.34,1.56,0.64,1) both';
+    void timeEl.offsetWidth;
+    timeEl.style.animation = 'popIn 0.5s cubic-bezier(0.34,1.56,0.64,1) both';
 
-    document.getElementById('result-list').innerHTML = msg.results.map((r, i) => {
+    document.getElementById('result-list').innerHTML = (res.sorted || []).map((r, i) => {
       const sign  = r.delta >= 0 ? '+' : '';
       const delta = `${sign}${r.delta.toFixed(3)}s`;
-      const icon  = MEDAL_ICONS[i] || `#${r.pos}`;
+      const icon  = MEDAL_ICONS[i] || `#${i + 1}`;
       const delay = `${(0.18 + i * 0.11).toFixed(2)}s`;
       return `
         <div class="result-row" style="animation-delay:${delay}">
@@ -437,7 +459,8 @@
       .replace(/"/g, '&quot;');
   }
 
-  connect();
+  poll();
+  setInterval(poll, 2500);
 </script>
 </body>
 </html>

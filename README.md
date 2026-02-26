@@ -8,9 +8,11 @@ actual time everyone gets scored and a Racing IQ leaderboard updates.
 YouTube / Twitch chat
         │
         ▼
-  StreamerBot  ──POST──▶  Python server  ──WebSocket──▶  OBS Overlay
-   (C# actions)            (REST API)                    (Browser Source)
+  StreamerBot  ──writes──▶  data/state.json  ◀──polls──  OBS Overlay
+  (C# actions)               (JSON files)               (Browser Source)
 ```
+
+No Flask. No pip install. No API keys. Just Python's built-in file server.
 
 ---
 
@@ -28,53 +30,52 @@ YouTube / Twitch chat
 
 ### 1. Start the server
 
-Double-click **`start.bat`**.
-
-It will install Python dependencies automatically and start the server on
-`http://localhost:3000`.
-
-> To change the port or tweak scoring, copy `config.example.json` to
-> `config.json` and edit it (see [Configuration](#configuration) below).
-
----
+Double-click **`START_SERVER.bat`** — that's it. No installs needed.
 
 ### 2. Add the OBS overlay
 
-In OBS, add a **Browser Source** and set the URL to:
+Add a **Browser Source** in OBS:
 
 ```
-http://localhost:3000/overlay.html
+http://localhost:3000/public/overlay.html
 ```
-
-Recommended size: **1920 × 1080** (it scales to any resolution).
-
----
 
 ### 3. Set up StreamerBot
 
-StreamerBot handles all chat commands. You need to create one action per
-command and paste in the matching C# file from the `streamerbot/` folder.
+For each file in the `streamerbot/` folder:
 
-#### For each command:
+1. Open the `.cs` file in a text editor and **update the file path** at the top to match where you put the FastestLap folder on your PC.
+2. In StreamerBot → **Actions** → **+** → name it (e.g. `FastestLap - !lap`)
+3. Add sub-action → **Execute C# Code** → paste the file contents
+4. Go to **Commands** → **+** → set the trigger and permission:
 
-1. Open StreamerBot → **Actions** tab → click **+** to add a new action.
-2. Name it (e.g. `FastestLap - !lap`).
-3. In the action, click **+** → **Core** → **Execute C# Code**.
-4. Paste the contents of the matching `.cs` file (see table below).
-5. Go to the **Commands** tab → click **+** → set the trigger and permission.
-
-| `.cs` file | Command | Permission |
-|-----------|---------|------------|
-| `lap_predict.cs` | `!lap` | Everyone |
+| File | Command | Permission |
+|------|---------|------------|
 | `open_round.cs` | `!openguess` | Moderator |
+| `lap_predict.cs` | `!lap` | Everyone |
 | `close_round.cs` | `!closeguess` | Moderator |
 | `set_result.cs` | `!lapresult` | Moderator |
 | `cancel_round.cs` | `!cancelguess` | Moderator |
 | `my_iq.cs` | `!myiq` | Everyone |
 | `top5.cs` | `!top5` | Everyone |
 
-Make sure StreamerBot is connected to your YouTube / Twitch channel before
-going live.
+---
+
+## Updating the file path in StreamerBot
+
+Each `.cs` file has a line near the top that looks like this:
+
+```csharp
+private string StateFile = @"C:\Users\YourUsername\FastestLap\data\state.json";
+```
+
+Change `YourUsername` (and the folder path if needed) to match your PC. For example:
+
+```csharp
+private string StateFile = @"C:\Users\Matt\Documents\FastestLap\data\state.json";
+```
+
+`set_result.cs` and `cancel_round.cs` have **two** paths to update (`StateFile` and `LeaderboardFile`).
 
 ---
 
@@ -90,16 +91,15 @@ You (mod):  !closeguess          ← lock before the lap happens
 You (mod):  !lapresult 1:43.200
 ```
 
-StreamerBot announces the winner in chat. The overlay plays the result
-animation and updates the leaderboard automatically.
+StreamerBot announces the winner in chat. The overlay updates within ~2-3 seconds.
 
 ### Viewer commands
 
 | Command | Example | What it does |
 |---------|---------|-------------|
 | `!lap M:SS.mmm` | `!lap 1:42.500` | Submit / update your prediction |
-| `!myiq` | `!myiq` | See your personal stats |
-| `!top5` | `!top5` | See the Racing IQ top 5 |
+| `!myiq` | | See your personal stats |
+| `!top5` | | See the Racing IQ top 5 |
 
 ### Mod commands
 
@@ -114,55 +114,11 @@ animation and updates the leaderboard automatically.
 
 ## Scoring
 
-Points per prediction:
-
 ```
 points = max(5,  100 - diff_seconds × 15)
 ```
 
-Podium bonuses on top:
-
-| Position | Bonus |
-|----------|-------|
-| 1st | +25 pts |
-| 2nd | +10 pts |
-| 3rd | +5 pts |
-
----
-
-## Configuration
-
-Copy `config.example.json` to `config.json` and edit:
-
-```json
-{
-  "port": 3000,
-
-  "points": {
-    "base":      100,
-    "perSecond":  15,
-    "min":         5,
-    "bonus1st":   25,
-    "bonus2nd":   10,
-    "bonus3rd":    5
-  }
-}
-```
-
-The server only reads `config.json` — `config.example.json` is just a template.
-
----
-
-## Admin Panel
-
-A web-based control panel is available at:
-
-```
-http://localhost:3000/admin.html
-```
-
-You can open/close/cancel rounds and set results from the browser instead of
-using chat commands. Useful for testing or if StreamerBot isn't connected.
+Podium bonuses:  1st +25 pts  |  2nd +10 pts  |  3rd +5 pts
 
 ---
 
@@ -170,38 +126,20 @@ using chat commands. Useful for testing or if StreamerBot isn't connected.
 
 ```
 FastestLap/
-├── server.py              Python server (REST API + WebSocket)
-├── requirements.txt       Python dependencies (flask, flask-sock)
-├── start.bat              One-click launcher for Windows
-├── config.example.json    Config template
-├── config.json            Your config (create from example, not in git)
+├── start_server.py            Python file server (no dependencies)
+├── START_SERVER.bat           One-click launcher for Windows
 ├── data/
-│   └── scores.json        Persistent leaderboard (auto-created)
+│   ├── state.json             Current round state (read by overlay)
+│   └── leaderboard.json       Persistent scores (auto-created on first result)
 ├── public/
-│   ├── overlay.html       OBS Browser Source
-│   └── admin.html         Web control panel
+│   ├── overlay.html           OBS Browser Source
+│   └── admin.html             Optional web control panel
 └── streamerbot/
-    ├── lap_predict.cs     !lap
-    ├── open_round.cs      !openguess
-    ├── close_round.cs     !closeguess
-    ├── set_result.cs      !lapresult
-    ├── cancel_round.cs    !cancelguess
-    ├── my_iq.cs           !myiq
-    └── top5.cs            !top5
-```
-
----
-
-## Resetting the Leaderboard
-
-Send a POST request to `/api/reset` to wipe all scores:
-
-```
-http://localhost:3000/admin.html
-```
-
-The reset button is on the admin panel, or you can call the endpoint directly:
-
-```
-POST http://localhost:3000/api/reset
+    ├── open_round.cs          !openguess
+    ├── lap_predict.cs         !lap
+    ├── close_round.cs         !closeguess
+    ├── set_result.cs          !lapresult  (handles all scoring)
+    ├── cancel_round.cs        !cancelguess
+    ├── my_iq.cs               !myiq
+    └── top5.cs                !top5
 ```
