@@ -300,7 +300,7 @@
   let predCount   = 0;
 
   function connect() {
-    ws = new WebSocket(`ws://${location.host}`);
+    ws = new WebSocket(`ws://${location.host}/ws`);
     ws.onmessage = e => handle(JSON.parse(e.data));
     ws.onclose   = () => { clearTimeout(reconnectTimer); reconnectTimer = setTimeout(connect, 3000); };
     ws.onerror   = () => ws.close();
